@@ -482,3 +482,6 @@ def analyze_complaint(request: ComplaintRequest):
             status_code=500,
             detail="Unable to process the complaint."
         )
+
+
+app = api
