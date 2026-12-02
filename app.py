@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
 from langgraph.graph import StateGraph, START, END
@@ -128,13 +129,21 @@ draft_prompt = ChatPromptTemplate.from_messages([
     )
 ])
 
-extract_chain = extraction_prompt | llm.with_structured_output(
-    IssueDetails
-)
+def build_structured_chain(prompt: ChatPromptTemplate, schema: type[BaseModel]):
+    try:
+        return prompt | llm.with_structured_output(schema)
+    except NotImplementedError:
+        parser = PydanticOutputParser(pydantic_object=schema)
+        formatted_prompt = ChatPromptTemplate.from_messages([
+            *prompt.messages,
+            ("human", "{format_instructions}")
+        ]).partial(format_instructions=parser.get_format_instructions())
+        return formatted_prompt | llm | parser
 
-draft_chain = draft_prompt | llm.with_structured_output(
-    ComplaintDraft
-)
+
+extract_chain = build_structured_chain(extraction_prompt, IssueDetails)
+
+draft_chain = build_structured_chain(draft_prompt, ComplaintDraft)
 
 
 # ==========================================
@@ -207,7 +216,7 @@ def decide_next_step(state: CivicState):
     if state.get("missing_fields"):
         return "ask_user"
 
-    return "department"
+    return "route_department"
 
 
 # ==========================================
@@ -351,7 +360,7 @@ workflow.add_node("check", check_information)
 
 workflow.add_node("ask_user", ask_user)
 
-workflow.add_node("department", recommend_department)
+workflow.add_node("route_department", recommend_department)
 
 workflow.add_node("draft", generate_complaint)
 
@@ -369,13 +378,13 @@ workflow.add_conditional_edges(
     decide_next_step,
     {
         "ask_user": "ask_user",
-        "department": "department"
+        "route_department": "route_department"
     }
 )
 
 workflow.add_edge("ask_user", END)
 
-workflow.add_edge("department", "draft")
+workflow.add_edge("route_department", "draft")
 
 workflow.add_edge("draft", "finalize")
 
@@ -392,7 +401,7 @@ civic_graph = workflow.compile()
 # ==========================================
 
 api = FastAPI(
-    title="CivicSahayak AI",
+    title="CivicHelp AI",
     description="AI-powered civic complaint assistant"
 )
 
