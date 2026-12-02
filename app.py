@@ -1,4 +1,5 @@
 
+import json
 import os
 from typing import TypedDict, Optional, Literal
 
@@ -11,8 +12,9 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from langgraph.graph import StateGraph, START, END
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
 
 
 # ==========================================
@@ -400,10 +402,38 @@ civic_graph = workflow.compile()
 # 13. FASTAPI BACKEND
 # ==========================================
 
+class LenientJSONRoute(APIRoute):
+    """Allow unescaped control characters (e.g. raw newlines) in JSON strings."""
+
+    def get_route_handler(self):
+        original_handler = super().get_route_handler()
+
+        async def custom_handler(request: Request):
+            content_type = request.headers.get("content-type", "")
+            if "application/json" in content_type.lower():
+                raw_body = await request.body()
+                if raw_body:
+                    try:
+                        json.loads(raw_body)
+                    except json.JSONDecodeError:
+                        try:
+                            parsed = json.loads(
+                                raw_body.decode("utf-8"),
+                                strict=False
+                            )
+                            request._body = json.dumps(parsed).encode("utf-8")
+                        except (UnicodeDecodeError, json.JSONDecodeError):
+                            pass
+            return await original_handler(request)
+
+        return custom_handler
+
+
 api = FastAPI(
     title="CivicHelp AI",
     description="AI-powered civic complaint assistant"
 )
+api.router.route_class = LenientJSONRoute
 
 api.add_middleware(
     CORSMiddleware,
